@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CareSlot Clinic</title>
+<style>
+:root{--bg:#f6f8f7;--card:#fff;--tx:#17211d;--mu:#5d6b65;--ac:#0f766e;--bd:#dbe3df;--bad:#b42318;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1714;--card:#18221e;--tx:#e8f0ec;--mu:#9bb0a7;--ac:#2dd4bf;--bd:#2a3a34;--bad:#f97066;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1714;--card:#18221e;--tx:#e8f0ec;--mu:#9bb0a7;--ac:#2dd4bf;--bd:#2a3a34;--bad:#f97066;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:1.3rem;margin:4px 0 12px}h2{font-size:1rem;margin:16px 0 8px}
+.tabs{display:flex;gap:8px;margin-bottom:12px}.tabs button{flex:1}
+button{font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx);cursor:pointer}
+button.on,button.pri{background:var(--ac);color:#fff;border-color:var(--ac)}button:disabled{opacity:.45;cursor:not-allowed}
+.days,.slots{display:flex;flex-wrap:wrap;gap:8px}.slots button{min-width:78px}
+input,textarea{width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx);margin-bottom:8px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:8px}
+.mu{color:var(--mu);font-size:.9rem}.msg{margin:8px 0;font-weight:600}.err{color:var(--bad)}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center}.sum{white-space:pre-wrap;margin-top:8px;border-top:1px dashed var(--bd);padding-top:8px}
+</style></head><body><main>
+<h1>🩺 CareSlot Clinic</h1>
+<div class="tabs"><button id="tp" class="on">Book a slot</button><button id="ts">Staff queue</button></div>
+<section id="pv">
+ <h2>1. Pick a day</h2><div class="days" id="days"></div>
+ <h2>2. Pick a time</h2><div class="slots" id="slots"></div>
+ <h2>3. Your details</h2>
+ <input id="nm" placeholder="Full name" autocomplete="name">
+ <input id="ph" placeholder="Phone" inputmode="tel" autocomplete="tel">
+ <textarea id="nt" rows="4" placeholder="Symptoms or notes for the doctor"></textarea>
+ <button class="pri" id="bk" style="width:100%">Confirm booking</button>
+ <div id="msg" class="msg"></div>
+</section>
+<section id="sv" hidden>
+ <h2>Today's and upcoming queue</h2><div class="mu">Live. Updates when patients book.</div>
+ <div id="q" style="margin-top:8px"></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const TIMES=[];for(let h=9;h<13;h++){TIMES.push(String(h).padStart(2,"0")+":00",String(h).padStart(2,"0")+":30")}
+const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const DAYS=[0,1,2].map(i=>{const d=new Date();d.setDate(d.getDate()+i);return d});
+let sel={date:iso(DAYS[0]),time:null},booked={},db=null,sample=null,all=[];
+const me=(()=>{try{let k=localStorage.getItem("cs_id");if(!k){k=Math.random().toString(36).slice(2);localStorage.setItem("cs_id",k)}return k}catch(e){return Math.random().toString(36).slice(2)}})();
+function say(t,bad){const m=$("msg");m.textContent=t;m.className="msg"+(bad?" err":"")}
+function drawDays(){const w=$("days");w.textContent="";DAYS.forEach(d=>{const b=document.createElement("button");b.textContent=d.toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"});if(iso(d)===sel.date)b.className="on";b.onclick=()=>{sel.date=iso(d);sel.time=null;drawDays();drawSlots()};w.appendChild(b)})}
+function drawSlots(){const w=$("slots");w.textContent="";TIMES.forEach(t=>{const b=document.createElement("button");const taken=booked[sel.date+"_"+t];b.textContent=t;b.disabled=!!taken;if(taken)b.title="Taken";if(sel.time===t)b.className="on";b.onclick=()=>{sel.time=t;drawSlots()};w.appendChild(b)})}
+async function book(){
+ const name=$("nm").value.trim(),phone=$("ph").value.trim(),notes=$("nt").value.trim();
+ if(!db)return say("Booking service unavailable. Try again shortly.",1);
+ if(!sel.time||!name||!phone)return say("Pick a time and enter your name and phone.",1);
+ $("bk").disabled=true;say("Reserving…");
+ try{
+  const ref=db.collection("slots").doc(sel.date+"_"+sel.time.replace(":",""));
+  const lock=await ref.acquire({holder:me+Date.now(),ttlMs:3000});
+  if(!lock.acquired){say("Someone is booking this slot right now. Pick another.",1);return}
+  const snap=await ref.get();
+  if(snap.exists&&snap.data().name){say("Sorry, that slot was just taken. Pick another.",1);return}
+  await ref.set({date:sel.date,time:sel.time,name,phone,notes,status:"waiting",at:Date.now()});
+  say("Booked for "+sel.time+" on "+sel.date+". See you then!");
+  $("nt").value="";sel.time=null;drawSlots();
+ }catch(e){say("Could not book: "+(e.message||e.code||"error"),1)}
+ finally{$("bk").disabled=false}
+}
+function drawQ(){
+ const w=$("q");w.textContent="";
+ const rows=all.filter(r=>r.date>=iso(DAYS[0])).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+ if(!rows.length){w.innerHTML='<div class="mu">No bookings yet.</div>';return}
+ rows.forEach(r=>{
+  const c=document.createElement("div");c.className="card";
+  const top=document.createElement("div");top.className="row";
+  const l=document.createElement("div");const s=document.createElement("strong");s.textContent=r.date+" "+r.time+" · "+r.name;
+  const p=document.createElement("div");p.className="mu";p.textContent=r.phone+" · "+r.status;l.append(s,p);
+  const a=document.createElement("button");a.textContent="AI summary";
+  const out=document.createElement("div");out.className="sum";out.hidden=true;
+  a.onclick=async()=>{
+   if(!sample){out.hidden=false;out.textContent="AI summary unavailable here.";return}
+   a.disabled=true;out.hidden=false;out.textContent="Summarising…";
+   try{const res=await sample("You help clinic staff. Summarise this patient's note in 2 short bullet lines plus one line 'Urgency: low/medium/high'. Do not diagnose. Note: "+(r.notes||"(none)"),{modelTier:"quick"});out.textContent=res.text}
+   catch(e){out.textContent="Could not summarise."}finally{a.disabled=false}};
+  top.append(l,a);
+  const dn=document.createElement("button");dn.textContent=r.status==="done"?"Reopen":"Mark done";dn.style.marginTop="8px";
+  dn.onclick=async()=>{try{await db.collection("slots").doc(r.id).update({status:r.status==="done"?"waiting":"done"})}catch(e){}};
+  c.append(top,out,dn);w.appendChild(c)})
+}
+$("bk").onclick=book;
+$("tp").onclick=()=>{$("pv").hidden=false;$("sv").hidden=true;$("tp").className="on";$("ts").className=""};
+$("ts").onclick=()=>{$("pv").hidden=true;$("sv").hidden=false;$("ts").className="on";$("tp").className="";drawQ()};
+drawDays();drawSlots();
+(async()=>{
+ try{sample=await claude.use("sample")}catch(e){}
+ try{db=await claude.use("db")}catch(e){}
+ if(!db){say("Live booking needs a signed-in view of this page.",1);return}
+ db.collection("slots").onSnapshot(s=>{
+  all=[];booked={};s.docs.forEach(d=>{if(!d.exists)return;const x=d.data();if(x&&x.name){all.push({...x,id:d.id});booked[x.date+"_"+x.time]=1}});
+  drawSlots();if(!$("sv").hidden)drawQ()},e=>say("Live updates lost. Refresh the page.",1));
+})();
+</script></body></html>
